@@ -19,7 +19,7 @@ scripts/leo-video download - < "$one_url_file"
 "$HOME/Applications/本機影片下載器.app/Contents/MacOS/GetTheFile" --agent-record - < "$one_url_file"
 ```
 
-CSV 批次使用逐行對應的播放頁清單，經驗證後會更新原 CSV。「清單行、片號、來源版本、狀態、檔案位置、解析度、片長秒數、備註、本次查核」是必要欄位。同一份 CSV 由一個背景批次管理，錄製中的筆數要看進度裡的 `ledger_counts.recording`。桌面「同時下載數」和「每筆下載的連線數」用在一般下載。兩個 Agent 指向相同的 CSV 和網址清單時，會共用同一個 `run`。
+CSV 批次使用逐行對應的播放頁清單，經驗證後會更新原 CSV。「清單行、片號、來源版本、狀態、檔案位置、解析度、片長秒數、備註、本次查核」是必要欄位。同一份 CSV 由一個背景批次管理，錄製中的筆數要看進度裡的 `ledger_counts.recording`。背景批次啟動時讀取設定的「同時下載數」（1 至 5 支），依序開啟隱藏播放器。進度的 `recording_limit` 是上限，`recording` 是當下占用的筆數。系統有記憶體或散熱壓力時會等候；驗證和回填 CSV 同時只處理一支。「每筆下載的連線數」用於一般分段下載。兩個 Agent 指向相同的 CSV 和網址清單時，會共用同一個 `run`。
 
 ```sh
 scripts/leo-video-batch run "$csv" "$url_list"

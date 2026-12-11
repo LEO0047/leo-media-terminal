@@ -53,7 +53,7 @@ struct SettingsView: View {
                 Toggle("播放清單子資料夾", isOn: $settings.playlistSubfolder).toggleStyle(.switch).labelsHidden()
             }
             TerminalRule()
-            settingRow("同時下載數", detail: "超過上限的工作會排隊。") {
+            settingRow("同時下載數", detail: "一般下載及下次啟動的背景錄製批次，各自最多同時處理這個數量。") {
                 Stepper(value: $settings.maxConcurrent, in: 1...5) {
                     Text("\(settings.maxConcurrent)").terminalMetric(13)
                         .foregroundStyle(p.text).frame(width: 22)

@@ -38,7 +38,7 @@ open -a "$HOME/Applications/本機影片下載器.app" --args --record "播放�
 
 ## Agent 背景模式
 
-一般下載沿用本機 `leo-video`。需要播放器的單支或既有複核 CSV 可直接從 shell 執行同一個 App 的背景入口。它會輸出 JSON Lines，每次只開一個隱藏的 WebKit 播放器。遇到需要互動的頁面會回傳錯誤。
+一般下載沿用本機 `leo-video`。需要播放器的單支或既有複核 CSV 可直接從 shell 執行同一個 App 的背景入口。它會輸出 JSON Lines，單支使用一個隱藏的 WebKit 播放器；批次啟動時讀取「同時下載數」，逐步增加到設定上限（1 至 5 支）。記憶體或散熱壓力會延後補位，片尾驗證與寫回 CSV 逐支執行。遇到需要互動的頁面會回傳錯誤。
 
 ```sh
 app_bin="$HOME/Applications/本機影片下載器.app/Contents/MacOS/GetTheFile"

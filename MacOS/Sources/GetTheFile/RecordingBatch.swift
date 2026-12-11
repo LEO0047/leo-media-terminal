@@ -31,6 +31,15 @@ private struct RecordingRow: Codable {
 private struct QueueSnapshot: Codable {
     let csv, list, destination: String
     let rows: [RecordingRow]
+    var recordingLimit: Int?
+}
+
+enum BatchAdmission {
+    static func backgroundLimit(_ preference: Int) -> Int { min(5, max(1, preference)) }
+
+    static func canOpen(active: Int, limit: Int, paused: Bool, resourcePressure: Bool, eligibleAt: Date) -> Bool {
+        active < limit && !paused && !resourcePressure && Date() >= eligibleAt
+    }
 }
 
 @MainActor @Observable
@@ -51,6 +60,8 @@ final class RecordingBatch {
     private var receiptsChecked = Date.distantPast
     private var storageError = false
     private var background = false
+    private var networkPause = false
+    private var backgroundLimit = 1
     private var consecutiveNetworkFailures = 0
     private var retryAfter = Date.distantPast
     private(set) var completedSuccessfully = false
@@ -69,19 +80,20 @@ final class RecordingBatch {
         self.csv = URL(fileURLWithPath: csv).resolvingSymlinksInPath().path
         self.list = URL(fileURLWithPath: list).resolvingSymlinksInPath().path
         self.background = background
+        backgroundLimit = BatchAdmission.backgroundLimit(state.settings.maxConcurrent)
+        networkPause = false
         completedSuccessfully = false
         consecutiveNetworkFailures = 0
         retryAfter = .distantPast
         destination = outputDirectory ?? state.settings.downloadDirectory
         app = state
         let key = SHA256.hash(data: Data(self.csv.utf8)).map { String(format:"%02x",$0) }.joined()
-        let dir = FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0]
-            .appendingPathComponent("local.leo.mediaqueue/batches/" + key)
+        let dir = state.engine.supportDir.appendingPathComponent("batches/" + key)
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let fd = Darwin.open(dir.appendingPathComponent("active.lock").path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
             guard fd >= 0 else { throw EngineError.message("無法建立批次鎖定檔") }
-            guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { close(fd); throw EngineError.message("另一個視窗正在處理這份 CSV") }
+            guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { close(fd); close(fd); throw EngineError.message("另一個視窗正在處理這份 CSV") }
             lockFD = fd; ledger = dir.appendingPathComponent("progress.json")
         } catch { report(error.localizedDescription); return }
         running = true; paused = false; storageError = false; status = "正在核對清單與已有檔案的版本"
@@ -140,7 +152,7 @@ final class RecordingBatch {
     }
     private func save() throws {
         guard let ledger else { throw EngineError.message("批次進度位置不明") }
-        let data = try JSONEncoder().encode(QueueSnapshot(csv:csv,list:list,destination:destination,rows:rows))
+        let data = try JSONEncoder().encode(QueueSnapshot(csv:csv,list:list,destination:destination,rows:rows,recordingLimit: background ? backgroundLimit : nil))
         try data.write(to:ledger,options:.atomic)
     }
     private func checkpoint() {
@@ -225,22 +237,30 @@ final class RecordingBatch {
                 checkpoint(); verifying=false
             }
         }
-        let limit = background ? 1 : ((trialUntil ?? .distantPast) > Date() ? 4 : 3)
+        let limit = background ? backgroundLimit : ((trialUntil ?? .distantPast) > Date() ? 4 : 3)
         var busy=rows.filter { ["recording","external"].contains($0.state) }.count
-        if !wait && !paused && busy<limit && Date() >= retryAfter && !(background && verifying), let i=rows.firstIndex(where:{$0.state=="queued"}) {
+        let hold = paused || networkPause || (background && verifying)
+        if BatchAdmission.canOpen(active: busy, limit: limit, paused: hold, resourcePressure: wait, eligibleAt: retryAfter),
+           let i = rows.firstIndex(where: { $0.state == "queued" }) {
             rows[i].attempts = (rows[i].attempts ?? 0) + 1
             rows[i].state="recording"; checkpoint()
             guard !storageError else { return }
             open(i,app); busy+=1
+            if background { retryAfter = Date().addingTimeInterval(5) }
         }
         let done=rows.filter{$0.state=="done"}.count, issues=rows.filter{$0.state=="issue"}.count
-        status="已驗證 \(done)/\(rows.count) · 錄製 \(busy) · 待驗 \(rows.filter{["captured","check"].contains($0.state)}.count) · 待查 \(issues)"
-        if done+issues==rows.count && !verifying {
+        status="已驗證 \(done)/\(rows.count) · 錄製 \(busy)/\(limit) · 待驗 \(rows.filter{["captured","check"].contains($0.state)}.count) · 待查 \(issues)"
+        if networkPause {
+            status += " · 網路連續失敗，等待已開始的工作存檔"
+            if busy == 0 && !verifying && !rows.contains(where: { $0.state == "captured" }) {
+                stop("連續兩次網路載入失敗，已保存進度。網路恢復後可接續同一批。")
+            }
+        } else if done+issues==rows.count && !verifying {
             completedSuccessfully = issues == 0
             stop(status)
         }
         else if wait { status += " · 等待記憶體或溫度恢復再啟動新工作" }
-        else if Date() < retryAfter { status += " · 等待重試" }
+        else if busy < limit && Date() < retryAfter { status += " · 等待下一個播放器" }
     }
 
     private func open(_ i: Int,_ app: AppState) {
@@ -277,9 +297,7 @@ final class RecordingBatch {
                         }
                     }
                     self.checkpoint()
-                    if self.background && self.consecutiveNetworkFailures >= 2 {
-                        self.stop("連續兩次網路載入失敗，已保存進度。網路恢復後可接續同一批。")
-                    }
+                    if self.background && self.consecutiveNetworkFailures >= 2 { self.networkPause = true }
                 }
                 Task { @MainActor in window?.close() }
             }

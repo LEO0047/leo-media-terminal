@@ -75,6 +75,8 @@ def latest(folder, ledger, include_rows, expected_run=None):
         snapshot = read_json(ledger)
         rows = snapshot.get('rows', [])
         response['ledger_counts'] = dict(Counter(r['state'] for r in rows))
+        if snapshot.get('recordingLimit') is not None:
+            response['recording_limit'] = snapshot['recordingLimit']
         response['ledger_updated_at'] = ledger.stat().st_mtime
         response['needs_review'] = [{'row':r['id'],'code':r['code'],'reason':r['note']}
                                     for r in rows if r['state']=='issue']
