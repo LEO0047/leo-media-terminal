@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "LEO 媒體終端",
+  "version": "0.2.0",
+  "description": "把目前分頁選定的影片送到 Mac 的本機下載佇列。",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "nativeMessaging"
+  ],
+  "action": {
+    "default_title": "送到LEO 媒體終端",
+    "default_popup": "popup.html"
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA1SHdOEEui6TBG35QElEPNclhfI7bwhD6nxh9EwsqwerQxMdYh5WHZMqcy6YBaO1wxXJHQsIASLTDBW4V/F9rPvjCv7XkvwoysZAQLvN3FnoIrtMqLA+OKypJLRqAmaDNEyKtoLjY2UcGiUw5PDe5EWN1rXEgZicTzU5LA51uWGNiBatE2NOXKMytdr8c1YfNg1w8/HkNbN62kqPgyipqTu8YAzNlrGk2OKJGb86fYjfWuj5pjx7uwv397IswL+yjDsQoYwGodgIJWvQl8JvfZVpkQeZymBd5gp0SY0o8JPxXjJrSoNg0eO8wMm7Y+NazktiQu45r8f7e7XgWZETFxwIDAQAB",
+  "icons": {
+    "16": "icons/terminal-16.png",
+    "32": "icons/terminal-32.png",
+    "48": "icons/terminal-48.png",
+    "128": "icons/terminal-128.png"
+  }
+}

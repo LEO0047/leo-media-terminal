@@ -1,0 +1,215 @@
+#!/usr/bin/env python3
+"""Inspect or download one accessible video and return a JSON result."""
+import argparse
+import fcntl
+import hashlib
+import json
+import math
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from urllib.parse import urlsplit
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.dont_write_bytecode = True
+from missav_page import Failure, resolve, version
+
+DEFAULT_DIR = Path("/Volumes/Transcend/下載")
+DOWNLOADER = Path(__file__).resolve().with_name("download-video.sh")
+
+
+def run(args, phase):
+    result = subprocess.run(args, capture_output=True, text=True, errors="replace")
+    if result.returncode:
+        error = result.stderr.lower()
+        if re.search(r'http(?: error)?\s+(401|403)\b|cloudflare|sign in to|login required|access denied', error):
+            raise Failure("access_required", "網站要求存取授權或驗證，請使用網站提供的下載連結。")
+        if "unsupported url" in error or "no video formats" in error:
+            raise Failure("unsupported", "無法從這個頁面辨識影片，可改用網站提供的影片直連。")
+        code = re.search(r'http(?: error)?\s+(\d{3})\b', error)
+        detail = "HTTP " + code[1] if code else f"exit {result.returncode}"
+        raise Failure(phase + "_failed", f"{phase} ({detail})")
+    return result.stdout
+
+
+def inspect(url):
+    raw = run(["yt-dlp", "--ignore-config", "--no-playlist", "--flat-playlist", "--playlist-end", "1",
+               "--socket-timeout", "15", "--retries", "0", "--extractor-retries", "0",
+               "--dump-single-json", "--", url], "inspect")
+    info = json.loads(raw)
+    if info.get("_type") in {"playlist", "multi_video"} or "entries" in info:
+        raise Failure("single_url_required", "請指定單支影片的播放頁。")
+    if info.get("is_live"):
+        raise Failure("live_stream", "這是直播；此工具用於有結尾的影片。")
+    return info
+
+
+def direct_mp4_metadata(url):
+    # A direct MP4 often has no extractor metadata. Ask its container first.
+    try:
+        result = subprocess.run(
+            ["ffprobe", "-v", "error", "-rw_timeout", "5000000",
+             "-protocol_whitelist", "http,https,tcp,tls", "-f", "mov",
+             "-select_streams", "V:0", "-show_entries", "stream=width,height:format=duration",
+             "-of", "json", url], capture_output=True, text=True, timeout=10)
+        if result.returncode == 0:
+            data = json.loads(result.stdout)
+            video = next(iter(data.get("streams", [])), {})
+            duration = data.get("format", {}).get("duration")
+            return video, float(duration) if duration and duration != "N/A" else None
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        pass
+    return {}, None
+
+
+def checked_file(path, info):
+    from video_date_quality import primary_video
+    raw = run(["ffprobe", "-v", "error", "-select_streams", "V", "-show_entries",
+               "stream=index,width,height:stream_disposition=default:format=duration", "-of", "json", path], "verify")
+    data = json.loads(raw)
+    video = primary_video(data.get("streams", [])) or {}
+    duration = float(data.get("format", {}).get("duration") or 0)
+    size = (video.get("width"), video.get("height"))
+    if not all(size) or not math.isfinite(duration) or duration <= 0:
+        raise Failure("verify_failed", "無法確認有效的影片軌與片長。")
+    expected = info.get("duration")
+    if expected and abs(duration - expected) > max(2, expected * 0.01):
+        raise Failure("duration_mismatch", "成品片長與來源不符，暫存檔已保留。")
+    if info.get("width") and info.get("height") and sorted(size) != sorted([info["width"], info["height"]]):
+        raise Failure("resolution_mismatch", "成品解析度與來源選定畫質不符。")
+    frames = run(["ffmpeg", "-v", "error", "-xerror", "-ss", str(max(0, duration-3)),
+                  "-i", path, "-map", f"0:{video['index']}", "-an", "-frames:v", "1", "-f", "framemd5", "-"], "verify")
+    if not any(line.startswith("0,") for line in frames.splitlines()):
+        raise Failure("verify_failed", "無法解碼片尾畫面。")
+    return dict(width=size[0], height=size[1], duration_seconds=duration, tail_decoded=True)
+
+
+def download(url, dest, info, media_url):
+    if not dest.is_dir() or not os.access(dest, os.W_OK):
+        raise Failure("destination_unavailable", "目的資料夾未掛載或無法寫入。")
+    key = hashlib.sha256(url.encode()).hexdigest()
+    stage = dest / ".leo-video" / key
+    lock_id = hashlib.sha256(os.fsencode(dest)).hexdigest()
+    with (Path(tempfile.gettempdir()) / ("leo-video-" + lock_id + "-" + key + ".lock")).open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Failure("busy", "同一網址已在此目的地處理中。")
+        engine_dir = Path.home() / "Applications/本機影片下載器.app/Contents/Resources/Engine"
+        sys.path.insert(0, str(engine_dir))
+        try:
+            from video_date_quality import atomic_json, identity, organize
+        except ImportError as exc:
+            raise Failure("missing_dependency", "請安裝含影片歸檔元件的本機影片下載器。") from exc
+        receipt = stage.with_suffix(".json")
+        pending = stage.with_suffix(".pending.json")
+        if receipt.is_file():
+            prior = json.loads(receipt.read_text())
+            previous = Path(prior["path"])
+            parent = previous.parent
+            dated = parent.parent == dest and re.fullmatch(r"\d{4}-\d{2}-\d{2}", parent.name)
+            if (parent == dest or dated) and previous.resolve() == previous and previous.is_file():
+                st = previous.stat()
+                if (st.st_size, st.st_mtime_ns) == (prior["bytes"], prior["mtime_ns"]):
+                    return dict(status="already_downloaded", path=str(previous), **checked_file(previous, info))
+        # Separate partials when a new media URL is supplied for the same page.
+        page_stage = stage
+        if media_url != url:
+            stage = stage / hashlib.sha256(media_url.encode()).hexdigest()
+        if pending.is_file():
+            work = json.loads(pending.read_text())
+            path = Path(work["path"])
+            old_stage = path.parent
+            same_page = old_stage == page_stage or (old_stage.parent == page_stage and
+                                                    re.fullmatch(r"[0-9a-f]{64}", old_stage.name))
+            if not same_page or path.resolve() != path:
+                raise Failure("unresolved_receipt", "上次的來源或暫存路徑已改變，需核對待整理收據。")
+            stage = old_stage
+            metadata, stamp, name = work["metadata"], work["stamp"], work["name"]
+        else:
+            stage.mkdir(parents=True, exist_ok=True)
+            output = run([DOWNLOADER, stage, media_url], "download").rstrip("\n")
+            path = Path(output.splitlines()[-1]) if output else None
+            if not path or path.parent != stage or path.is_symlink() or not path.is_file():
+                raise Failure("download_failed", "下載器未回傳可核對的成品。")
+            metadata = checked_file(path, info)
+            slug = version(url)
+            name = slug + path.suffix if slug else path.name
+            try:
+                stamp = identity(path)
+            except ValueError as exc:
+                raise Failure("organization_pending", str(exc) + "。成品位置：" + str(path)) from exc
+            atomic_json(pending, dict(path=str(path), stamp=stamp, name=name, metadata=metadata))
+        result = organize(path, dest, name, (metadata["width"], metadata["height"], metadata["duration_seconds"]), stamp)
+        target = Path(result["path"])
+        if result["status"] != "organized":
+            raise Failure("organization_pending", result["warning"] + "。成品位置：" + str(target))
+        atomic_json(receipt, dict(path=str(target), bytes=stamp["bytes"], mtime_ns=stamp["mtime_ns"]))
+        pending.unlink(missing_ok=True)
+        try:
+            stage.rmdir()
+            if media_url != url:
+                stage.parent.rmdir()
+        except OSError:
+            pass
+        return dict(status="downloaded", path=str(target), warning=result["warning"], **metadata)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=["inspect", "download"])
+    parser.add_argument("url", help="Single HTTP(S) video URL, or - to read one URL from stdin")
+    parser.add_argument("--dest", type=Path, default=DEFAULT_DIR)
+    parser.add_argument("--media-url-stdin", action="store_true",
+                        help="Read a site-provided media URL for this MissAV version from stdin")
+    args = parser.parse_args()
+    url = sys.stdin.readline().strip() if args.url == "-" else args.url
+    parsed = urlsplit(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
+        raise Failure("invalid_url", "請提供 HTTP(S) 影片網址。")
+    deps = ["yt-dlp"] if args.action == "inspect" else ["yt-dlp", "ffmpeg", "ffprobe", "aria2c"]
+    for name in deps:
+        if not shutil.which(name):
+            raise Failure("missing_dependency", "找不到 " + name)
+    media_url = url
+    method = "yt_dlp"
+    if args.media_url_stdin:
+        if not version(url):
+            raise Failure("invalid_url", "請指定要接回的 MissAV 版本播放頁。")
+        media_url = sys.stdin.readline().strip()
+        media = urlsplit(media_url)
+        if media.scheme not in {"http", "https"} or not media.hostname or media.username or media.password:
+            raise Failure("invalid_url", "請提供網站給的 HTTP(S) 影片直連。")
+        method = "provided_media"
+    elif version(url):
+        media_url = resolve(url)
+        method = "page_player"
+    info = inspect(media_url)
+    if urlsplit(media_url).path.lower().endswith((".mp4", ".m4v", ".mov")) and not info.get("height"):
+        video, duration = direct_mp4_metadata(media_url)
+        info.update(video)
+        if duration and not info.get("duration"):
+            info["duration"] = duration
+    if args.action == "inspect":
+        sizes = sorted({(f["width"], f["height"]) for f in info.get("formats", [])
+                        if f.get("width") and f.get("height")})
+        if not sizes and info.get("width") and info.get("height"):
+            sizes = [(info["width"], info["height"])]
+        return dict(status="inspected", source_method=method, resolutions=sizes, duration_seconds=info.get("duration"))
+    return dict(download(url, args.dest.expanduser().resolve(), info, media_url), source_method=method)
+
+
+if __name__ == "__main__":
+    try:
+        result = main()
+    except Failure as exc:
+        print(json.dumps(dict(status=exc.status, message=str(exc)), ensure_ascii=False))
+        sys.exit(1)
+    except (OSError, ValueError, KeyError) as exc:
+        print(json.dumps(dict(status="tool_error", reason=type(exc).__name__)))
+        sys.exit(1)
+    print(json.dumps(result, ensure_ascii=False))

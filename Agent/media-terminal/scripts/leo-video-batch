@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""Start, follow or inspect one durable local recording batch."""
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+from collections import Counter
+
+SUPPORT = Path.home() / 'Library/Application Support/local.leo.mediaqueue'
+WORKER = Path.home() / 'Applications/本機影片下載器.app/Contents/MacOS/GetTheFile'
+
+
+def print_json(value):
+    print(json.dumps(value, ensure_ascii=False), flush=True)
+
+
+def read_json(path):
+    try:
+        return json.loads(path.read_bytes())
+    except FileNotFoundError:
+        return {}
+
+
+def save_json(path, value):
+    with tempfile.NamedTemporaryFile(dir=path.parent, mode='w', delete=False) as tmp:
+        json.dump(value, tmp)
+    os.replace(tmp.name, path)
+
+
+def last_event(path):
+    if not path.exists():
+        return {}
+    with path.open('rb') as file:
+        size = file.seek(0, 2)
+        file.seek(max(0, size - 16384))
+        for line in reversed(file.readlines()):
+            try:
+                return json.loads(line)
+            except (ValueError, UnicodeError):
+                continue
+    return {}
+
+
+def run_active(folder):
+    with (folder/'run.lock').open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return False
+        except BlockingIOError:
+            return True
+
+
+def latest(folder, ledger, include_rows):
+    record = read_json(folder/'current.json')
+    row = last_event(folder/record['log']) if record else {}
+    active = run_active(folder)
+    event = 'running' if active else row.get('event', 'idle')
+    if not active and record and event not in ('done', 'error', 'busy'):
+        event = 'interrupted'
+    response = {'status': event, 'message': row.get('message','')}
+    if record:
+        response['run'] = record['run']
+    if include_rows and ledger.exists():
+        snapshot = read_json(ledger)
+        rows = snapshot.get('rows', [])
+        response['ledger_counts'] = dict(Counter(r['state'] for r in rows))
+        response['ledger_updated_at'] = ledger.stat().st_mtime
+        response['needs_review'] = [{'row':r['id'],'code':r['code'],'reason':r['note']}
+                                    for r in rows if r['state']=='issue']
+    return response
+
+
+def start(folder, csv, listing, dest):
+    spec = [str(csv), str(listing), str(dest)]
+    if not csv.is_file() or not listing.is_file() or not dest.is_dir():
+        raise ValueError('清單、CSV 或目的資料夾不存在')
+    # Serialize the launch and publication of its receipt across concurrent agents.
+    with (folder/'start.lock').open('a') as gate, (folder/'run.lock').open('a') as lock:
+        fcntl.flock(gate, fcntl.LOCK_EX)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            prior = read_json(folder/'current.json')
+            if prior.get('spec') != spec:
+                raise ValueError('同一份 CSV 正以其他參數處理')
+            return {'status':'already_running', 'run':prior['run']}
+        run = uuid.uuid4().hex
+        name = run + '.jsonl'
+        with (folder/name).open('xb') as out, (folder/(run+'.stderr')).open('xb') as err:
+            proc = subprocess.Popen([str(WORKER),'--agent-batch',*spec], stdin=subprocess.DEVNULL,
+                                    stdout=out, stderr=err, start_new_session=True, pass_fds=(lock.fileno(),))
+        save_json(folder/'current.json', {'spec':spec,'run':run,'pid':proc.pid,'log':name})
+        return {'status':'started','run':run}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest='action', required=True)
+    for action in ('start','status','wait'):
+        cmd = commands.add_parser(action)
+        cmd.add_argument('csv', type=Path)
+        if action == 'start':
+            cmd.add_argument('listing', type=Path)
+            cmd.add_argument('destination', type=Path, nargs='?', default=Path('/Volumes/Transcend/下載'))
+    args = parser.parse_args()
+    csv = args.csv.expanduser().resolve()
+    key = hashlib.sha256(os.fsencode(csv)).hexdigest()
+    folder = SUPPORT/'agent-runs'/key
+    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    # Foundation shortens system aliases such as /private/tmp to /tmp for the batch lock.
+    ledger_path = csv
+    if str(csv).startswith('/private/'):
+        alias = Path('/') / csv.relative_to('/private')
+        if alias.resolve() == csv:
+            ledger_path = alias
+    ledger_key = hashlib.sha256(os.fsencode(ledger_path)).hexdigest()
+    ledger = SUPPORT/'batches'/ledger_key/'progress.json'
+    if args.action == 'start':
+        print_json(start(folder, csv, args.listing.expanduser().resolve(), args.destination.expanduser().resolve()))
+        return 0
+    if args.action == 'wait':
+        while run_active(folder):
+            time.sleep(2)
+    report = latest(folder, ledger, True)
+    print_json(report)
+    return int(args.action == 'wait' and report['status'] != 'done')
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main())
+    except (OSError, ValueError) as exc:
+        print_json({'status':'error','message':str(exc)})
+        sys.exit(1)

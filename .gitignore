@@ -1,0 +1,26 @@
+# macOS
+.DS_Store
+
+# SwiftPM / Xcode
+.build/
+.swiftpm/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+
+# Python
+__pycache__/
+*.pyc
+
+# Учётные данные и ключи — никогда в git
+MacOS/Tools/notary.local
+*.p8
+*.p12
+*.cer
+*.mobileprovision
+*.jks
+keystore.properties
+.env
+
+# Сборки: DMG выкладываются релизами на GitHub
+MacOS/dist/

@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 使用問題與想法
+    url: https://github.com/LEO0047/leo-media-terminal/discussions
+    about: 討論工作流程、設定及功能構想。
+  - name: 私下通報安全問題
+    url: https://github.com/LEO0047/leo-media-terminal/security/advisories/new
+    about: 將安全問題直接交給維護者。

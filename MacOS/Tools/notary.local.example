@@ -1,0 +1,7 @@
+# Скопируйте в Tools/notary.local и заполните. Нужен один из двух способов.
+# 1) Ключ App Store Connect API: файл ~/.appstoreconnect/private_keys/AuthKey_<ASC_KEY_ID>.p8
+ASC_KEY_ID=
+ASC_ISSUER=
+# ASC_KEY=/путь/к/AuthKey_XXXX.p8   # если ключ лежит в другом месте
+# 2) Профиль notarytool в Связке ключей (xcrun notarytool store-credentials <имя> ...)
+NOTARY_PROFILE=

@@ -1,0 +1,34 @@
+name: macOS CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    name: Build and test
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Test download history and previews
+        run: swift test --package-path MacOS --jobs 2
+      - name: Test media organization
+        run: python3 -B -m unittest discover -s MacOS/Tests -p 'test_*.py'
+      - name: Test Chrome and WebKit poster detection
+        run: node --test Chrome/tests/*.test.cjs
+      - name: Package and verify the Mac app
+        shell: bash
+        run: |
+          bash MacOS/Tools/install-local.sh --app-only
+          app="$HOME/Applications/本機影片下載器.app"
+          codesign --verify --deep --strict "$app"
+          cmp LICENSE "$app/Contents/Resources/LICENSE"
+          test -x "$app/Contents/Resources/PlayTail"
+          test -x "$app/Contents/Resources/chrome-host"

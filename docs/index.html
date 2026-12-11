@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#151311"><meta name="description" content="在 macOS 管理下載、預覽本機影片或讓 Agent 背景錄製。MEDIA TERMINAL 安裝與操作說明。">
+<title>MEDIA TERMINAL · macOS 影片下載器</title>
+<style>
+:root{color-scheme:dark;--ink:#f2ece4;--dim:#c8bfb2;--line:#554b42;--signal:#fa8776;--page:#151311}
+*{box-sizing:border-box}body{margin:0;color:var(--ink);background:var(--page);font:16px/1.65 -apple-system,BlinkMacSystemFont,"PingFang TC",sans-serif}main,header,footer{max-width:1050px;margin:auto;padding-inline:clamp(20px,5vw,58px)}header{display:flex;align-items:center;justify-content:space-between;padding-block:19px;border-bottom:1px solid var(--line);gap:1rem}header b,code{font-family:ui-monospace,Menlo,monospace}a{color:var(--ink);text-underline-offset:.22em}a:hover{color:var(--signal)}h1{font:800 clamp(2.6rem,7.5vw,5.5rem)/1 -apple-system,BlinkMacSystemFont,sans-serif;letter-spacing:-.055em;margin:.4em 0 .27em}h2{font-size:1.35rem;margin:0 0 .35em}p{margin:.5em 0 1.2em;color:var(--dim)}section{padding-block:clamp(22px,4vw,42px)}.lead{font-size:clamp(1.05rem,2vw,1.24rem);max-width:40em}.links{display:flex;align-items:center;flex-wrap:wrap;gap:12px 22px}.action{background:var(--ink);color:var(--page);font-weight:650;padding:.55em 1em;text-decoration:none}.action:hover{color:#000;background:#ffc4b8}figure{margin:1.75em 0 0}img{display:block;width:100%;border:1px solid var(--line)}pre{border-left:3px solid var(--signal);background:#211e1b;padding:1em;overflow:auto;line-height:1.65;font-size:.9em}section+section,footer{border-top:1px solid var(--line)}footer{padding-block:24px;font-size:.9rem;color:var(--dim)}:focus-visible{outline:2px solid var(--signal);outline-offset:3px}
+</style>
+</head>
+<body><header><b>MEDIA TERMINAL</b><a href="https://github.com/LEO0047/leo-media-terminal">GitHub 專案</a></header>
+<main><section><h1>MEDIA TERMINAL</h1><p class="lead">在 Mac 管理影片下載、瀏覽成品縮圖與劇照，或讓 Agent 在背景錄製。完成的影片依日期和畫質存到你選的資料夾。</p>
+<div class="links"><a class="action" href="#install">在 Mac 安裝</a><a href="https://github.com/LEO0047/leo-media-terminal/releases/latest">最新版本</a><a href="https://github.com/LEO0047/leo-media-terminal/blob/main/README.zh-Hant.md">操作手冊</a></div>
+<figure><img src="terminal.png" width="2280" height="1520" style="height:auto" alt="MEDIA TERMINAL 擷取頁，從網址讀取海岸影片的畫質與格式"></figure></section>
+<section id="install"><h2>從原始碼安裝</h2><p>需要 macOS 14 以上、Swift 5.9 以上的 Xcode 命令列工具與 Homebrew。建置完成後，在設定裡選擇下載資料夾。</p>
+<pre><code>brew install python ffmpeg
+git clone --branch v0.6.0 --depth 1 https://github.com/LEO0047/leo-media-terminal.git
+cd leo-media-terminal
+bash MacOS/Tools/install-local.sh
+open "$HOME/Applications/本機影片下載器.app"</code></pre></section>
+<section><h2>交給 Agent 錄製</h2><p>把單一播放頁網址存進 <code>one-url.txt</code>，以下指令會透過同一份 App 在背景錄製到下載資料夾，並回傳 JSON Lines。</p><pre><code>"$HOME/Applications/本機影片下載器.app/Contents/MacOS/GetTheFile" \
+  --agent-record - "$HOME/Downloads" &lt; one-url.txt</code></pre><div class="links"><a href="https://github.com/LEO0047/leo-media-terminal/tree/main/Agent/media-terminal">Agent 技能</a><a href="https://github.com/LEO0047/leo-media-terminal/discussions">使用討論</a><a href="https://github.com/LEO0047/leo-media-terminal/issues">回報問題</a></div></section></main>
+<footer>由 LEO0047 維護，衍生自 Rustam Gulov 的 GetTheFile。<a href="https://github.com/LEO0047/leo-media-terminal/blob/main/LICENSE">MIT License</a></footer></body></html>
