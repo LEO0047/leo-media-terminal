@@ -57,17 +57,21 @@ def run_active(folder):
             return True
 
 
-def latest(folder, ledger, include_rows):
+def latest(folder, ledger, include_rows, expected_run=None):
     record = read_json(folder/'current.json')
+    # Another agent may have started a new run after the one we followed ended.
+    same_run = expected_run is None or record.get('run') == expected_run
+    if not same_run:
+        record = {'run': expected_run, 'log': expected_run + '.jsonl'}
     row = last_event(folder/record['log']) if record else {}
-    active = run_active(folder)
+    active = same_run and run_active(folder)
     event = 'running' if active else row.get('event', 'idle')
     if not active and record and event not in ('done', 'error', 'busy'):
         event = 'interrupted'
     response = {'status': event, 'message': row.get('message','')}
     if record:
         response['run'] = record['run']
-    if include_rows and ledger.exists():
+    if include_rows and same_run and ledger.exists():
         snapshot = read_json(ledger)
         rows = snapshot.get('rows', [])
         response['ledger_counts'] = dict(Counter(r['state'] for r in rows))
@@ -100,13 +104,19 @@ def start(folder, csv, listing, dest):
         return {'status':'started','run':run}
 
 
+def wait_for_run(folder, ledger, run):
+    while run_active(folder) and read_json(folder/'current.json').get('run') == run:
+        time.sleep(2)
+    return latest(folder, ledger, True, expected_run=run)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='action', required=True)
-    for action in ('start','status','wait'):
+    for action in ('run','start','status','wait'):
         cmd = commands.add_parser(action)
         cmd.add_argument('csv', type=Path)
-        if action == 'start':
+        if action in ('run','start'):
             cmd.add_argument('listing', type=Path)
             cmd.add_argument('destination', type=Path, nargs='?', default=Path('/Volumes/Transcend/下載'))
     args = parser.parse_args()
@@ -122,15 +132,20 @@ def main():
             ledger_path = alias
     ledger_key = hashlib.sha256(os.fsencode(ledger_path)).hexdigest()
     ledger = SUPPORT/'batches'/ledger_key/'progress.json'
-    if args.action == 'start':
-        print_json(start(folder, csv, args.listing.expanduser().resolve(), args.destination.expanduser().resolve()))
+    if args.action in ('run', 'start'):
+        launched = start(folder, csv, args.listing.expanduser().resolve(), args.destination.expanduser().resolve())
+        if args.action == 'start' or launched['status'] == 'already_running':
+            print_json(launched)
+            return 0
+        report = wait_for_run(folder, ledger, launched['run'])
+    elif args.action == 'wait':
+        run = read_json(folder/'current.json').get('run')
+        report = wait_for_run(folder, ledger, run) if run else latest(folder, ledger, True)
+    else:
+        print_json(latest(folder, ledger, True))
         return 0
-    if args.action == 'wait':
-        while run_active(folder):
-            time.sleep(2)
-    report = latest(folder, ledger, True)
     print_json(report)
-    return int(args.action == 'wait' and report['status'] != 'done')
+    return int(report['status'] != 'done')
 
 
 if __name__ == '__main__':

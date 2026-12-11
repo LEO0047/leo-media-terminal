@@ -49,7 +49,13 @@ app_bin="$HOME/Applications/本機影片下載器.app/Contents/MacOS/GetTheFile"
 "$app_bin" --agent-batch "$csv" "$url_list"
 ```
 
-單支錄製直接回傳成品路徑；批次回填原 CSV，使用原有進度檔接續。省略目的地即使用 `/Volumes/Transcend/下載`，也可於指令末尾指定已存在的目的資料夾。以命令的結束狀態與最後一筆 JSON 判定結果。
+使用 Agent 技能處理同一份批次時，可執行一條指令：
+
+```sh
+Agent/media-terminal/scripts/leo-video-batch run "$csv" "$url_list"
+```
+
+第一個呼叫會啟動並等待批次，另一個 Agent 收到 `already_running` 與原執行 ID 後即可回報。若要確認實際同時錄了幾支，執行 `leo-video-batch status "$csv"`，查看 `ledger_counts.recording`。單支錄製直接回傳成品路徑；批次回填原 CSV，使用原有進度檔接續。省略目的地即使用 `/Volumes/Transcend/下載`，也可於指令末尾指定已存在的目的資料夾。以命令的結束狀態與最後一筆 JSON 判定結果。
 
 ## 使用 Chrome 按鈕
 

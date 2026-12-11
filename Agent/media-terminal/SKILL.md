@@ -19,11 +19,12 @@ scripts/leo-video download - < "$one_url_file"
 "$HOME/Applications/本機影片下載器.app/Contents/MacOS/GetTheFile" --agent-record - < "$one_url_file"
 ```
 
-CSV 批次使用逐行對應的播放頁清單，經驗證後會更新原 CSV。「清單行、片號、來源版本、狀態、檔案位置、解析度、片長秒數、備註、本次查核」是必要欄位。先啟動，再等待最後摘要。
+CSV 批次使用逐行對應的播放頁清單，經驗證後會更新原 CSV。「清單行、片號、來源版本、狀態、檔案位置、解析度、片長秒數、備註、本次查核」是必要欄位。同一份 CSV 由一個背景批次管理，錄製中的筆數要看進度裡的 `ledger_counts.recording`。桌面「同時下載數」和「每筆下載的連線數」用在一般下載。兩個 Agent 指向相同的 CSV 和網址清單時，會共用同一個 `run`。
 
 ```sh
-scripts/leo-video-batch start "$csv" "$url_list"
-scripts/leo-video-batch wait "$csv"
+scripts/leo-video-batch run "$csv" "$url_list"
 ```
 
-離開對話後可用 `scripts/leo-video-batch status "$csv"` 取得狀態。遇到 busy 時查既有工作；遇到需要登入、授權或人工互動的來源，回報該筆狀態並保留暫存。
+第一個呼叫會啟動批次，在命令層等待完成並回傳驗證摘要。重複呼叫會立即回傳 `already_running` 和同一個執行 ID，這表示已有工作接手。若使用者只要求加進佇列，收到該結果即可回報；如果另外指定你接手監看，再使用 `scripts/leo-video-batch wait "$csv"`。
+
+用 `scripts/leo-video-batch status "$csv"` 取得目前的工作 ID、逐筆狀態與最後更新時間。「done」計已驗證的筆數，「recording」計進行中的錄製，「captured」計已錄完待驗證。播放中進度檔可以數分鐘不變。有活躍的錄製時，原始片段仍可能持續增加。遇到需要登入、授權或人工互動的來源，回報該筆狀態並保留暫存。
