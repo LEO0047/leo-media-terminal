@@ -96,19 +96,19 @@ def start(folder, csv, listing, dest):
             prior = read_json(folder/'current.json')
             if prior.get('spec') != spec:
                 raise ValueError('同一份 CSV 正以其他參數處理')
-            return {'status':'already_running', 'run':prior['run']}
+            return {'status':'already_running', 'run':prior['run']}, None
         run = uuid.uuid4().hex
         name = run + '.jsonl'
         with (folder/name).open('xb') as out, (folder/(run+'.stderr')).open('xb') as err:
             proc = subprocess.Popen([str(WORKER),'--agent-batch',*spec], stdin=subprocess.DEVNULL,
                                     stdout=out, stderr=err, start_new_session=True, pass_fds=(lock.fileno(),))
         save_json(folder/'current.json', {'spec':spec,'run':run,'pid':proc.pid,'log':name})
-        return {'status':'started','run':run}
+        return {'status':'started','run':run}, proc
 
 
 def wait_for_run(folder, ledger, run):
     while run_active(folder) and read_json(folder/'current.json').get('run') == run:
-        time.sleep(2)
+        time.sleep(15)
     return latest(folder, ledger, True, expected_run=run)
 
 
@@ -135,11 +135,13 @@ def main():
     ledger_key = hashlib.sha256(os.fsencode(ledger_path)).hexdigest()
     ledger = SUPPORT/'batches'/ledger_key/'progress.json'
     if args.action in ('run', 'start'):
-        launched = start(folder, csv, args.listing.expanduser().resolve(), args.destination.expanduser().resolve())
+        launched, worker = start(folder, csv, args.listing.expanduser().resolve(), args.destination.expanduser().resolve())
         if args.action == 'start' or launched['status'] == 'already_running':
             print_json(launched)
             return 0
-        report = wait_for_run(folder, ledger, launched['run'])
+        # The owner can sleep in waitpid until the child exits, without polling files.
+        worker.wait()
+        report = latest(folder, ledger, True, expected_run=launched['run'])
     elif args.action == 'wait':
         run = read_json(folder/'current.json').get('run')
         report = wait_for_run(folder, ledger, run) if run else latest(folder, ledger, True)

@@ -17,4 +17,11 @@ final class BatchAdmissionTests: XCTestCase {
         XCTAssertFalse(BatchAdmission.canOpen(active: 2, limit: 5, paused: true, resourcePressure: false, eligibleAt: .distantPast))
         XCTAssertFalse(BatchAdmission.canOpen(active: 2, limit: 5, paused: false, resourcePressure: false, eligibleAt: .distantFuture))
     }
+
+    func testQueueLimitRespectsDesktopPreferenceAndHardCap() {
+        XCTAssertEqual(BatchAdmission.backgroundLimit(5, requested: 2), 2)
+        XCTAssertEqual(BatchAdmission.backgroundLimit(1, requested: 5), 1)
+        XCTAssertEqual(BatchAdmission.backgroundLimit(8, requested: 9), 5)
+        XCTAssertEqual(BatchAdmission.backgroundLimit(5, requested: 0), 1)
+    }
 }

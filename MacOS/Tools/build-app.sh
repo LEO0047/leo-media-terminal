@@ -34,6 +34,8 @@ cp "$ROOT/Resources/record-stream.js" "$APP/Contents/Resources/"
 cp "$ROOT/Resources/Info.plist" "$APP/Contents/Info.plist"
 cp "$ROOT/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 cp "$ROOT/Resources/Engine/"*.py "$APP/Contents/Resources/Engine/"
+mkdir -p "$APP/Contents/Resources/Agent"
+cp "$ROOT/../Agent/media-terminal/scripts/"{leo-video,leo-video-batch,leo-video-queue,missav_page.py,download-video.sh} "$APP/Contents/Resources/Agent/"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 
 SIGN_IDENTITY="${GTF_SIGN_IDENTITY:-}"

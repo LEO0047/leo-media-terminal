@@ -35,7 +35,9 @@ private struct QueueSnapshot: Codable {
 }
 
 enum BatchAdmission {
-    static func backgroundLimit(_ preference: Int) -> Int { min(5, max(1, preference)) }
+    static func backgroundLimit(_ preference: Int, requested: Int? = nil) -> Int {
+        max(1, min(5, preference, requested ?? 5))
+    }
 
     static func canOpen(active: Int, limit: Int, paused: Bool, resourcePressure: Bool, eligibleAt: Date) -> Bool {
         active < limit && !paused && !resourcePressure && Date() >= eligibleAt
@@ -80,7 +82,8 @@ final class RecordingBatch {
         self.csv = URL(fileURLWithPath: csv).resolvingSymlinksInPath().path
         self.list = URL(fileURLWithPath: list).resolvingSymlinksInPath().path
         self.background = background
-        backgroundLimit = BatchAdmission.backgroundLimit(state.settings.maxConcurrent)
+        let requested = ProcessInfo.processInfo.environment["MEDIA_TERMINAL_RECORDING_LIMIT"].flatMap(Int.init)
+        backgroundLimit = BatchAdmission.backgroundLimit(state.settings.maxConcurrent, requested: requested)
         networkPause = false
         completedSuccessfully = false
         consecutiveNetworkFailures = 0
@@ -93,7 +96,7 @@ final class RecordingBatch {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let fd = Darwin.open(dir.appendingPathComponent("active.lock").path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
             guard fd >= 0 else { throw EngineError.message("無法建立批次鎖定檔") }
-            guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { close(fd); close(fd); throw EngineError.message("另一個視窗正在處理這份 CSV") }
+            guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { close(fd); throw EngineError.message("另一個視窗正在處理這份 CSV") }
             lockFD = fd; ledger = dir.appendingPathComponent("progress.json")
         } catch { report(error.localizedDescription); return }
         running = true; paused = false; storageError = false; status = "正在核對清單與已有檔案的版本"
@@ -211,6 +214,10 @@ final class RecordingBatch {
             status="等待原 CSV 與目的磁碟"; return
         }
         let wait = waitingForResources
+        if background && wait {
+            // Give the system time to recover before creating another WebKit session.
+            retryAfter = max(retryAfter, Date().addingTimeInterval(120))
+        }
         if !wait, !verifying, let i=rows.firstIndex(where:{ ["captured","check"].contains($0.state) }) {
             verifying=true
             let job=rows[i]

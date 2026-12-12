@@ -1,0 +1,332 @@
+#!/usr/bin/env python3
+"""Submit local media work, or drain the queue from a per-user macOS LaunchAgent."""
+import argparse
+import collections
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import plistlib
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+from urllib.parse import urlsplit
+import uuid
+
+HOME = Path.home()
+SCRIPTS = Path(__file__).resolve().parent
+ROOT = HOME / 'Library/Application Support/local.leo.mediaqueue/agent-queue'
+INBOX = HOME / 'Media Terminal/待下載'
+DEST = Path('/Volumes/Transcend/下載')
+APP = HOME / 'Applications/本機影片下載器.app/Contents/MacOS/GetTheFile'
+LABEL = 'local.leo.mediaqueue.agent'
+DOMAIN = f'gui/{os.getuid()}'
+SERVICE = f'{DOMAIN}/{LABEL}'
+MAX_LIST = 4 * 1024 * 1024
+
+
+def connect():
+    ROOT.mkdir(parents=True, exist_ok=True, mode=0o700)
+    db = sqlite3.connect(ROOT / 'queue.sqlite3', timeout=10)
+    db.row_factory = sqlite3.Row
+    db.execute("""CREATE TABLE IF NOT EXISTS jobs (
+        id INTEGER PRIMARY KEY, kind TEXT NOT NULL, source TEXT NOT NULL,
+        destination TEXT NOT NULL, listing TEXT, digest TEXT, slots INTEGER,
+        state TEXT NOT NULL DEFAULT 'queued', reason TEXT, path TEXT,
+        updated INTEGER NOT NULL, UNIQUE(kind,source,destination))""")
+    return db
+
+
+def parse_list(data):
+    if len(data) > MAX_LIST:
+        raise ValueError('清單超過 4 MiB')
+    urls = []
+    for number, line in enumerate(data.decode('utf-8-sig').splitlines(), 1):
+        url = line.strip()
+        if not url or url.startswith('#'):
+            continue
+        parsed = urlsplit(url)
+        if (parsed.scheme not in ('http', 'https') or not parsed.hostname
+                or parsed.username is not None or parsed.password is not None
+                or any(c.isspace() or ord(c) < 32 for c in url)):
+            raise ValueError(f'第 {number} 行需要完整的 HTTP(S) 網址')
+        urls.append(url)
+    if not urls:
+        raise ValueError('清單沒有網址')
+    return list(dict.fromkeys(urls))
+
+
+def read_list(path):
+    with path.open('rb') as stream:
+        return stream.read(MAX_LIST + 1)
+
+
+def submit(db, kind, sources, destination, listing=None, slots=None):
+    digest = None
+    if listing:
+        data = read_list(listing)
+        parse_list(data)
+        digest = hashlib.sha256(data).hexdigest()
+    ids = []
+    with db:
+        for source in sources:
+            params = kind, str(source), str(destination)
+            db.execute("""INSERT INTO jobs(kind,source,destination,listing,digest,slots,updated)
+                          VALUES(?,?,?,?,?,?,?) ON CONFLICT(kind,source,destination) DO NOTHING""",
+                       (*params, str(listing) if listing else None, digest, slots, int(time.time())))
+            job = db.execute('SELECT * FROM jobs WHERE kind=? AND source=? AND destination=?', params).fetchone()
+            if listing and (job['listing'] != str(listing) or job['digest'] != digest):
+                raise ValueError('此 CSV 已綁定不同的網址清單')
+            ids.append((job['id'], job['state']))
+    return {'ids': [i for i, _ in ids], 'counts': dict(collections.Counter(s for _, s in ids))}
+
+
+def import_inbox(db):
+    for path in sorted(INBOX.glob('*.txt')):
+        if path.name.startswith('.') or path.is_symlink() or not path.is_file():
+            continue
+        try:
+            # Finder may still be copying. Leave files that change for the next pass.
+            before = path.stat()
+            time.sleep(1)
+            data = read_list(path)
+            after = path.stat()
+            if (before.st_ino, before.st_mtime_ns, before.st_size) != (after.st_ino, after.st_mtime_ns, after.st_size):
+                continue
+            try:
+                submit(db, 'download', parse_list(data), DEST)
+                folder = '已收件'
+            except ValueError:
+                folder = '格式待查'
+            archive = INBOX.parent / folder
+            archive.mkdir(mode=0o700, exist_ok=True)
+            path.rename(archive / f'{uuid.uuid4().hex[:12]}-{path.name}')
+        except OSError:
+            continue
+
+
+def batch_command(action, job):
+    command = [sys.executable, str(SCRIPTS / 'leo-video-batch'), action, job['source']]
+    if action == 'run':
+        command.extend([job['listing'], job['destination']])
+    return command
+
+
+def status(db, job_id):
+    if job_id is not None:
+        jobs = db.execute('SELECT * FROM jobs WHERE id=?', (job_id,)).fetchall()
+        if not jobs:
+            raise ValueError('找不到工作')
+    else:
+        jobs = db.execute("""SELECT * FROM jobs ORDER BY
+            CASE state WHEN 'running' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END, updated DESC, id DESC LIMIT 10""").fetchall()
+    counts = dict(db.execute('SELECT state,count(*) FROM jobs GROUP BY state'))
+    items = []
+    for job in jobs:
+        info = {k: job[k] for k in ('id', 'kind', 'state', 'reason', 'updated') if job[k] is not None}
+        if job_id and job['path']:
+            info['path'] = job['path']
+        if job['kind'] == 'batch':
+            info['requested_slots'] = job['slots']
+            if job['state'] in ('running', 'following') or (job_id and job['state'] != 'queued'):
+                result = subprocess.run(batch_command('status', job), capture_output=True)
+                if result.returncode == 0:
+                    details = json.loads(result.stdout)
+                    for key in ('ledger_counts', 'recording_limit', 'run'):
+                        if key in details:
+                            info[key] = details[key]
+        items.append(info)
+    invalid = sum(1 for _ in (INBOX.parent / '格式待查').glob('*.txt'))
+    return {'counts': counts, 'items': items, 'invalid_lists': invalid,
+            'pending_lists': sum(1 for p in INBOX.glob('*.txt') if not p.name.startswith('.'))}
+
+
+def update(db, job_id, state, reason=None, path=None):
+    with db:
+        db.execute('UPDATE jobs SET state=?,reason=?,path=?,updated=? WHERE id=?',
+                   (state, reason, path, int(time.time()), job_id))
+
+
+def execute(job):
+    env = os.environ.copy()
+    # Prefer the installed engine over extracting the standalone yt-dlp for every item.
+    engine = ROOT.parent / 'venv/bin'
+    if (engine / 'yt-dlp').is_file():
+        env['PATH'] = str(engine) + os.pathsep + env['PATH']
+    data = None
+    if job['kind'] == 'batch':
+        if hashlib.sha256(read_list(Path(job['listing']))).hexdigest() != job['digest']:
+            return 'issue', 'listing_changed', None
+        command = batch_command('run', job)
+        env['MEDIA_TERMINAL_RECORDING_LIMIT'] = str(job['slots'])
+    else:
+        data = (job['source'] + '\n').encode()
+        if job['kind'] == 'record':
+            command = [str(APP), '--agent-record', '-', job['destination']]
+        else:
+            command = [sys.executable, str(SCRIPTS / 'leo-video'), 'download', '-', '--dest', job['destination']]
+    result = subprocess.run(command, input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
+    report = json.loads(result.stdout.splitlines()[-1])
+    outcome = report.get('status') or report.get('event')
+    if outcome == 'tool_error':
+        return 'issue', report.get('reason', outcome), None
+    if outcome == 'busy':
+        return 'queued', 'busy', None
+    if outcome == 'already_running':
+        return 'following', report['run'], None
+    if result.returncode == 0 and outcome in ('downloaded', 'already_downloaded', 'done'):
+        return 'done', None, report.get('path')
+    return 'issue', outcome or 'worker_error', report.get('path')
+
+
+def recover(db):
+    # A recording may have finished between saving the file and committing its receipt.
+    # Never start a second player blindly. Direct downloads have resumable receipts.
+    for job in db.execute("SELECT * FROM jobs WHERE state IN ('running','following')").fetchall():
+        if job['kind'] == 'batch' and job['state'] == 'following':
+            result = subprocess.run(batch_command('status', job), capture_output=True)
+            report = json.loads(result.stdout)
+            if report.get('run') == job['reason']:
+                if report['status'] == 'running':
+                    return False
+                if report['status'] == 'done':
+                    update(db, job['id'], 'done')
+                    continue
+        if job['kind'] == 'download':
+            update(db, job['id'], 'queued', 'interrupted')
+        else:
+            update(db, job['id'], 'issue', 'interrupted')
+    return True
+
+
+def hold_reason(job):
+    if not Path(job['destination']).is_dir() or not os.access(job['destination'], os.W_OK):
+        return 'destination_unavailable'
+    if sys.platform == 'darwin':
+        pressure = subprocess.run(['/usr/sbin/sysctl', '-n', 'kern.memorystatus_vm_pressure_level'],
+                                  capture_output=True, text=True)
+        if pressure.stdout.strip() in ('2', '4'):
+            return 'memory_pressure'
+    return None
+
+
+def drain(db):
+    with (ROOT / 'worker.lock').open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        (ROOT / 'wake/pending').unlink(missing_ok=True)
+        if not recover(db):
+            return
+        while True:
+            import_inbox(db)
+            job = db.execute("SELECT * FROM jobs WHERE state='queued' ORDER BY id LIMIT 1").fetchone()
+            if not job:
+                return
+            hold = hold_reason(job)
+            if hold:
+                if job['reason'] != hold:
+                    update(db, job['id'], 'queued', hold)
+                return
+            update(db, job['id'], 'running')
+            try:
+                state, reason, path = execute(job)
+            except (OSError, ValueError, KeyError, IndexError) as exc:
+                state, reason, path = 'issue', type(exc).__name__, None
+            update(db, job['id'], state, reason, path)
+            if state in ('queued', 'following'):
+                return
+
+
+def loaded():
+    return subprocess.run(['launchctl', 'print', SERVICE], stdout=subprocess.DEVNULL,
+                          stderr=subprocess.DEVNULL).returncode == 0
+
+
+def install():
+    if not (APP.parent.parent / 'Resources/Agent/leo-video-queue').is_file():
+        raise ValueError('請先安裝支援背景佇列的媒體終端')
+    INBOX.mkdir(mode=0o700, parents=True, exist_ok=True)
+    (ROOT / 'wake').mkdir(mode=0o700, exist_ok=True)
+    path = HOME / 'Library/LaunchAgents' / (LABEL + '.plist')
+    path.parent.mkdir(parents=True, exist_ok=True)
+    config = plistlib.dumps({
+        'Label': LABEL, 'ProgramArguments': [str(APP), '--agent-queue'],
+        'EnvironmentVariables': {'PATH': f'{HOME}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin'},
+        'RunAtLoad': True, 'QueueDirectories': [str(ROOT / 'wake')], 'WatchPaths': [str(INBOX)],
+        'StartInterval': 1800, 'ProcessType': 'Background', 'Nice': 10,
+    })
+    if loaded():
+        if path.read_bytes() != config:
+            raise ValueError('背景服務已載入其他設定，請先確認沒有正在執行的工作')
+    else:
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as temp:
+            temp.write(config)
+        os.replace(temp.name, path)
+        subprocess.run(['launchctl', 'bootstrap', DOMAIN, str(path)], check=True)
+    if not loaded():
+        raise ValueError('背景服務尚未就緒')
+    return {'installed': True, 'inbox': str(INBOX), 'destination': str(DEST)}
+
+
+def main():
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(description=__doc__)
+    actions = parser.add_subparsers(dest='action', required=True)
+    actions.add_parser('install')
+    actions.add_parser('work')
+    actions.add_parser('status').add_argument('id', nargs='?', type=int)
+    actions.add_parser('retry').add_argument('id', type=int)
+    add = actions.add_parser('add')
+    add.add_argument('file', help='UTF-8 URL list, or - for stdin')
+    add.add_argument('--record', action='store_true')
+    batch = actions.add_parser('batch')
+    batch.add_argument('csv', type=Path)
+    batch.add_argument('listing', type=Path)
+    batch.add_argument('--jobs', type=int, choices=range(1, 6), default=2)
+    for action in (add, batch):
+        action.add_argument('--dest', type=Path, default=DEST)
+    args = parser.parse_args()
+    db = connect()
+    if args.action == 'install':
+        return install()
+    if args.action == 'work':
+        drain(db)
+        return
+    if args.action == 'status':
+        return status(db, args.id)
+    if not loaded():
+        raise ValueError('請先執行 leo-video-queue install')
+    if args.action == 'retry':
+        with db:
+            changed = db.execute("""UPDATE jobs SET state='queued',reason=NULL,updated=?
+                                    WHERE id=? AND state='issue'""", (int(time.time()), args.id))
+            if not changed.rowcount:
+                raise ValueError('僅可重試待查工作')
+        receipt = {'ids': [args.id], 'counts': {'queued': 1}}
+    elif args.action == 'batch':
+        csv = args.csv.expanduser().resolve(strict=True)
+        if not csv.is_file():
+            raise ValueError('找不到 CSV')
+        receipt = submit(db, 'batch', [csv], args.dest.expanduser().resolve(),
+                         args.listing.expanduser().resolve(strict=True), args.jobs)
+    else:
+        data = sys.stdin.buffer.read(MAX_LIST + 1) if args.file == '-' else read_list(Path(args.file).expanduser())
+        receipt = submit(db, 'record' if args.record else 'download', parse_list(data), args.dest.expanduser().resolve())
+    if receipt['counts'].get('queued'):
+        (ROOT / 'wake/pending').touch()
+    return receipt
+
+
+if __name__ == '__main__':
+    try:
+        response = main()
+        if response is not None:
+            print(json.dumps(response, ensure_ascii=False))
+    except (OSError, ValueError, sqlite3.Error, subprocess.CalledProcessError) as exc:
+        print(json.dumps({'status': 'error', 'message': str(exc)}, ensure_ascii=False))
+        sys.exit(1)

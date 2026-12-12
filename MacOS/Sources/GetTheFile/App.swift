@@ -5,7 +5,21 @@ import SwiftUI
 enum MediaQueueMain {
     @MainActor static func main() {
         let args = Array(CommandLine.arguments.dropFirst())
-        if args.first?.hasPrefix("--agent-") == true {
+        if args == ["--agent-queue"] {
+            // Run the bundled worker under this app's identity without opening a scene.
+            guard let script = Bundle.main.url(forResource: "leo-video-queue", withExtension: nil,
+                                               subdirectory: "Agent") else { exit(1) }
+            let worker = Process()
+            worker.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+            worker.arguments = ["-I", "-B", script.path, "work"]
+            do {
+                try worker.run()
+                worker.waitUntilExit()
+                exit(worker.terminationStatus)
+            } catch {
+                exit(1)
+            }
+        } else if args.first?.hasPrefix("--agent-") == true {
             BackgroundRecorder.run(args)
         } else {
             GetTheFileApp.main()

@@ -34,6 +34,8 @@ open "$HOME/Applications/本機影片下載器.app"
 
 ## 背景模式與 Chrome
 
+使用這個分支的原始碼安裝後，可在專案根目錄執行一次 `Agent/media-terminal/scripts/leo-video-queue install`。把每行一個網址的 UTF-8 TXT 放進 `~/Media Terminal/待下載`，macOS 會在背景啟動 App 收件。Agent 也能直接提交清單並取得工作編號。[操作和進度查詢](README.zh-Hant.md#agent-背景模式)
+
 先把單一播放頁網址存成一行文字，再將檔案交給背景播放器。指令會輸出 JSON Lines，從最後一筆取得狀態與成品位置。一般單支錄製和 CSV 批次共用同一份桌面 App。
 
 ```sh

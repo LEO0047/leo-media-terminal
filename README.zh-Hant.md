@@ -38,24 +38,29 @@ open -a "$HOME/Applications/本機影片下載器.app" --args --record "播放�
 
 ## Agent 背景模式
 
-一般下載沿用本機 `leo-video`。需要播放器的單支或既有複核 CSV 可直接從 shell 執行同一個 App 的背景入口。它會輸出 JSON Lines，單支使用一個隱藏的 WebKit 播放器；批次啟動時讀取「同時下載數」，逐步增加到設定上限（1 至 5 支）。記憶體或散熱壓力會延後補位，片尾驗證與寫回 CSV 逐支執行。遇到需要互動的頁面會回傳錯誤。
+使用本分支的原始碼安裝 Mac App，準備 yt-dlp、aria2c、ffmpeg 及 ffprobe。從專案根目錄執行一次以下指令，啟用使用者登入期間的背景佇列。
 
 ```sh
-app_bin="$HOME/Applications/本機影片下載器.app/Contents/MacOS/GetTheFile"
-"$app_bin" --agent-record - < "$one_url_file"
+queue=Agent/media-terminal/scripts/leo-video-queue
+"$queue" install
 ```
 
-```sh
-"$app_bin" --agent-batch "$csv" "$url_list"
-```
+將完整的 UTF-8 TXT 放入 `~/Media Terminal/待下載`，每行一個 HTTP(S) 網址，支援空白行與以 # 開頭的註解。先在其他資料夾寫好再移入。收件後原檔移至同層的「已收件」，格式有誤的清單移到「格式待查」。這些檔案可能包含私人網址，請保存在本機。一般下載預設存到 `/Volumes/Transcend/下載`，經驗證後依日期與畫質整理。
 
-使用 Agent 技能處理同一份批次時，可執行一條指令：
+| 需求 | 指令 |
+| --- | --- |
+| 提交一般影片清單 | `"$queue" add "$url_list"` |
+| 提交已授權的播放器錄製 | `"$queue" add --record "$url_list"` |
+| 提交已授權的 CSV 批次 | `"$queue" batch "$csv" "$url_list"` |
+| 查看佇列摘要 | `"$queue" status` |
+| 查看單一工作與成品位置 | `"$queue" status "$id"` |
+| 排除待查問題後重試 | `"$queue" retry "$id"` |
 
-```sh
-Agent/media-terminal/scripts/leo-video-batch run "$csv" "$url_list"
-```
+送件時可加 `--dest` 指定其他資料夾。一般影片逐一處理。CSV 批次保留原清單與進度，預設同時錄兩支，可加 `--jobs 1` 至 `--jobs 5`，上限同時受 App 的「同時下載數」限制。記憶體或散熱壓力升高時停止補位，恢復後再留兩分鐘。片尾驗證與 CSV 回填依序執行。
 
-第一個呼叫會啟動並等待批次，另一個 Agent 收到 `already_running` 與原執行 ID 後即可回報。若要確認實際同時錄了幾支，執行 `leo-video-batch status "$csv"`，查看 `ledger_counts.recording`。單支錄製直接回傳成品路徑；批次回填原 CSV，使用原有進度檔接續。省略目的地即使用 `/Volumes/Transcend/下載`，也可於指令末尾指定已存在的目的資料夾。以命令的結束狀態與最後一筆 JSON 判定結果。
+CLI 回傳工作編號與狀態。多個 Agent 提交相同來源、類型和目的地時共用編號。背景佇列獨立於視窗內的一般下載清單，可用 `status` 查詢。磁碟離線或記憶體壓力高時保留工作，系統每 30 分鐘再檢查。一般下載中斷後可依既有收據接續，錄製中斷保留暫存供複核。使用 Codex 時可由一個共用排程每半小時查看摘要，佇列清空就暫停。
+
+首次使用外接碟時請在 macOS 提示中允許 App 取用可卸除式卷宗。安裝程式沿用內容完全相同且簽章有效的 App。若有固定的開發者簽章，可在安裝時指定 `GTF_SIGN_IDENTITY`。預設的本機臨時簽章會隨內容改變，更新後 macOS 可能會再次詢問。
 
 ## 使用 Chrome 按鈕
 
