@@ -38,7 +38,7 @@ open -a "$HOME/Applications/本機影片下載器.app" --args --record "播放�
 
 ## Agent 背景模式
 
-使用本分支的原始碼安裝 Mac App，準備 yt-dlp、aria2c、ffmpeg 及 ffprobe。從專案根目錄執行一次以下指令，啟用使用者登入期間的背景佇列。
+安裝 0.6.2 或更新版 Mac App，準備 yt-dlp、aria2c、ffmpeg 及 ffprobe。從專案根目錄執行一次以下指令，啟用使用者登入期間的背景佇列。
 
 ```sh
 queue=Agent/media-terminal/scripts/leo-video-queue

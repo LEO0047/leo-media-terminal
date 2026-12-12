@@ -12,7 +12,7 @@
 
 ```sh
 brew install python ffmpeg
-git clone --branch v0.6.1 --depth 1 https://github.com/LEO0047/leo-media-terminal.git
+git clone --branch v0.6.2 --depth 1 https://github.com/LEO0047/leo-media-terminal.git
 cd leo-media-terminal
 bash MacOS/Tools/install-local.sh
 open "$HOME/Applications/本機影片下載器.app"
@@ -34,7 +34,7 @@ open "$HOME/Applications/本機影片下載器.app"
 
 ## 背景模式與 Chrome
 
-使用這個分支的原始碼安裝後，可在專案根目錄執行一次 `Agent/media-terminal/scripts/leo-video-queue install`。把每行一個網址的 UTF-8 TXT 放進 `~/Media Terminal/待下載`，macOS 會在背景啟動 App 收件。Agent 也能直接提交清單並取得工作編號。[操作和進度查詢](README.zh-Hant.md#agent-背景模式)
+從 0.6.2 起，可在安裝後於專案根目錄執行一次 `Agent/media-terminal/scripts/leo-video-queue install`。把每行一個網址的 UTF-8 TXT 放進 `~/Media Terminal/待下載`，macOS 會在背景啟動 App 收件。Agent 也能直接提交清單並取得工作編號。[操作和進度查詢](README.zh-Hant.md#agent-背景模式)
 
 先把單一播放頁網址存成一行文字，再將檔案交給背景播放器。指令會輸出 JSON Lines，從最後一筆取得狀態與成品位置。一般單支錄製和 CSV 批次共用同一份桌面 App。
 
@@ -42,7 +42,7 @@ open "$HOME/Applications/本機影片下載器.app"
 "$HOME/Applications/本機影片下載器.app/Contents/MacOS/GetTheFile" --agent-record - "$HOME/Downloads" < one-url.txt
 ```
 
-CSV 背景批次依「同時下載數」逐步啟動最多 5 支錄製。多個 Agent 交付同一批時會取得相同的工作 ID。記憶體或散熱壓力升高時會延後補位，片尾驗證與 CSV 寫回依序執行。
+透過佇列提交的 CSV 預設同時錄製 2 支，可用 `--jobs` 設為 1 到 5 支，實際上限受 App 的「同時下載數」限制。多個 Agent 交付同一批時會取得相同的工作 ID。記憶體或散熱壓力升高時會延後補位，片尾驗證與 CSV 寫回依序執行。
 
 Codex 可將 `Agent/media-terminal` 複製到自己的 skills 目錄。Chrome 使用者可在擴充功能頁選「載入未封裝項目」，指向本專案的 `Chrome` 資料夾。[Agent 指令與 CSV 格式](Agent/media-terminal/SKILL.md) · [Chrome 與錄製說明](README.zh-Hant.md)
 

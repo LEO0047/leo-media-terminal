@@ -15,10 +15,13 @@
 <figure><img src="terminal.png" width="2280" height="1520" style="height:auto" alt="MEDIA TERMINAL 擷取頁，從網址讀取海岸影片的畫質與格式"></figure></section>
 <section id="install"><h2>從原始碼安裝</h2><p>需要 macOS 14 以上、Swift 5.9 以上的 Xcode 命令列工具與 Homebrew。建置完成後，在設定裡選擇下載資料夾。</p>
 <pre><code>brew install python ffmpeg
-git clone --branch v0.6.1 --depth 1 https://github.com/LEO0047/leo-media-terminal.git
+git clone --branch v0.6.2 --depth 1 https://github.com/LEO0047/leo-media-terminal.git
 cd leo-media-terminal
 bash MacOS/Tools/install-local.sh
 open "$HOME/Applications/本機影片下載器.app"</code></pre></section>
-<section><h2>交給 Agent 錄製</h2><p>把單一播放頁網址存進 <code>one-url.txt</code>，以下指令會透過同一份 App 在背景錄製到下載資料夾，並回傳 JSON Lines。</p><pre><code>"$HOME/Applications/本機影片下載器.app/Contents/MacOS/GetTheFile" \
-  --agent-record - "$HOME/Downloads" &lt; one-url.txt</code></pre><div class="links"><a href="https://github.com/LEO0047/leo-media-terminal/tree/main/Agent/media-terminal">Agent 技能</a><a href="https://github.com/LEO0047/leo-media-terminal/discussions">使用討論</a><a href="https://github.com/LEO0047/leo-media-terminal/issues">回報問題</a></div></section></main>
+<section><h2>啟用背景佇列</h2><p>在專案根目錄執行一次以下指令。將每行一個網址的 UTF-8 TXT 放進 <code>~/Media Terminal/待下載</code>，App 就會自動收件。Agent 也能提交清單，取得工作編號後離開。</p>
+<pre><code>brew install yt-dlp aria2
+Agent/media-terminal/scripts/leo-video-queue install</code></pre>
+<p>預設存到 <code>/Volumes/Transcend/下載</code>。要存到其他資料夾，可在提交清單時指定 <code>--dest</code>。</p>
+<div class="links"><a href="https://github.com/LEO0047/leo-media-terminal/tree/main/Agent/media-terminal">Agent 技能</a><a href="https://github.com/LEO0047/leo-media-terminal/discussions">使用討論</a><a href="https://github.com/LEO0047/leo-media-terminal/issues">回報問題</a></div></section></main>
 <footer>由 LEO0047 維護，衍生自 Rustam Gulov 的 GetTheFile。<a href="https://github.com/LEO0047/leo-media-terminal/blob/main/LICENSE">MIT License</a></footer></body></html>
